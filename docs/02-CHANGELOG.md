@@ -235,4 +235,32 @@ Dev workspace: ~/hermes-projects/my-project/dev/  →  任务结束后仍在
 | `-t hermes-cli` 缺失 | kanban 工具不可用 | 忘了加参数 | 始终加 `-t hermes-cli` |
 | scratch workspace 清理 | QA 报源码不存在 | 任务结束自动清理 | 改用 `dir:` workspace |
 | boards create 单独调用 | board switch 不生效 | 操作顺序问题 | 去掉，用 create --board 隐式创建 |
-| dispatcher 不分派新 board | Spawned: 0 | dispatcher 绑定旧 board | 手动运行 dispatch |
+| dispatcher 不分派新 board | Spawned: 0 | dispatcher 绑定旧 board | app.py 中同步调用 dispatch |
+| parent auto-promotion 失效 | PM done 后 Dev 仍 todo | Kanban auto-promotion 有时延/不触发 | 显式调用 `hermes kanban promote` |
+| Dev 迭代耗尽（90/90）| Dev blocked | 完整系统开发需更多迭代 | Dev 任务加 `--goal --goal-max-turns 300` |
+| Dev 任务太模糊 | 迭代浪费在调试上 | prompt 没有具体分步指令 | 重写 dev_task_body 为具体步骤 |
+| 前端显示"启动"但无状态 | 用户不知道任务创建进度 | `/start` 立即返回 | 前端轮询 `/api/status/<project>` |
+
+---
+
+## v0.4 修复（2026-06-06）
+
+### 核心修复
+- `app.py`: CEO prompt 重写，9 个 step 明确顺序
+  - Step 3: `kanban create --json`，要求 CEO 记下输出的 task ID
+  - Step 4: `kanban promote <PM任务ID>`
+  - Step 5: `kanban create --parent $PM_TASK --goal --goal-max-turns 300 --body <dev_task_body>`
+  - Step 6: `kanban promote <Dev任务ID>`
+  - Step 7: QA 任务（独立，不带 --parent，让 QA 自己判断）
+  - Step 8: `kanban dispatch`
+  - Step 9: 生成 proposal.md
+- `app.py`: CEO 任务结束后 `subprocess.run(["hermes", "kanban", "dispatch"])` 作为兜底
+- `dev_task_body`: 新增具体分步指令（Step 1-5，每步有验收标准）
+- `qa_task_body`: 新增验收内容和测试命令
+- `index.html`: 移除"手动运行 dispatch"提示，改为 `pollStatus()` 轮询真实状态
+
+### 问题诊断（docs/04-AUTO_CHAIN_DIAGNOSIS.md）
+- 10 个问题完整记录（0-10 号）
+- 优先级：🔴3个阻断 + 🟠3个高 + 🟡4个中
+- 根因分析和修复方案
+

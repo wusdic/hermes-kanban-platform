@@ -156,9 +156,11 @@
 
                 if (data.status === 'success') {
                     result.innerHTML = `<span class="success">✅ 项目已创建：${data.task_id}</span><br/>
-                        <span style="color:#64748b;font-size:12px">CEO 正在分解需求，请等待 1-2 分钟后运行 <code style="color:#94a3b8">hermes kanban dispatch</code> 查看任务</span>`;
+                        <span style="color:#64748b;font-size:12px">CEO 正在分解需求并创建任务链，请稍候...</span>`;
                     document.getElementById('projectName').value = '';
                     document.getElementById('idea').value = '';
+                    // 轮询状态直到看到任务
+                    pollStatus(data.task_id, result);
                     loadProjects();
                 } else {
                     result.innerHTML = `<span class="error">❌ 错误：${data.error}</span>`;
@@ -169,6 +171,26 @@
                 submitBtn.disabled = false;
             }
         });
+
+        async function pollStatus(projectName, resultEl) {
+            const maxAttempts = 20;
+            for (let i = 0; i < maxAttempts; i++) {
+                await new Promise(r => setTimeout(r, 5000)); // wait 5s
+                try {
+                    const res = await fetch(`/api/status/${encodeURIComponent(projectName)}`);
+                    const data = await res.json();
+                    if (data.tasks && Object.keys(data.tasks).length > 0) {
+                        const tasks = Object.values(data.tasks);
+                        const taskList = tasks.map(t =>
+                            `${t.status === 'done' ? '✅' : t.status === 'running' ? '🔄' : '⏳'} ${t.title}`
+                        ).join('<br/>');
+                        resultEl.innerHTML += `<br/><span style="color:#64748b;font-size:12px">任务已创建：<br/>${taskList}</span>`;
+                        return;
+                    }
+                } catch {}
+            }
+            resultEl.innerHTML += `<br/><span style="color:#f59e0b;font-size:12px">⚠️ 任务链创建中，请运行 <code>hermes kanban list</code> 查看</span>`;
+        }
 
         async function loadProjects() {
             const list = document.getElementById('projectList');

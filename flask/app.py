@@ -152,23 +152,117 @@ def start_project():
         # -q: 抑制 banner 但保留工具调用能力
         # --board: 在 prompt 中指定（-q 模式 boards switch 不持久化）
         # --workspace dir: 持久化 workspace，任务结束后文件不丢失
+        # 4. 触发 CEO agent
+        # 关键参数：
+        # --profile platform-ceo: CEO 人格，只分解不执行
+        # --skills kanban-orchestrator: 加载 orchestrator 剧本
+        # -t hermes-cli: 显式启用 kanban 工具集（不加则工具不可用）
+        # -q: 抑制 banner 但保留工具调用能力
+        #
+        # 注意：CEO 必须按以下顺序执行，否则 parent 依赖不生效：
+        #   Step 1: hermes kanban boards create <board_name>
+        #   Step 2: hermes kanban boards switch <board_name>
+        #   Step 3: hermes kanban create <pm_task> --assignee pm --workspace dir:.../pm
+        #   Step 4: hermes kanban promote <pm_task_id>  ← 必须显式 promote，否则 Dev 不会自动 ready
+        #   Step 5: hermes kanban create <dev_task> --assignee dev --parent <pm_task_id> --workspace dir:.../dev
+        #   Step 6: hermes kanban create <qa_task> --assignee qa --parent <dev_task_id> --workspace dir:.../qa
+        #   Step 7: hermes kanban dispatch  ← 必须手动 dispatch，否则任务不会自动执行
+        # Dev 任务描述（具体、分步、有验收标准）
+        dev_task_body = f"""实现 {project_name} 的 MVP 版本。
+
+项目目录：{base_dir}
+需求文档：{base_dir}/openspec/PRD.md（如果存在）
+
+请按以下顺序执行，每完成一步输出进度：
+✅ 已完成：<具体内容>
+📝 已写文件：<文件路径>
+
+Step 1: 创建项目结构：
+  - backend/server.py（Flask API，端口 8765）
+  - frontend/index.html（简单 HTML 页面）
+  - data/（数据目录）
+
+Step 2: 实现后端 API（必须按顺序）：
+  2.1 GET /api/health — 返回 {{"ok": true}}
+  2.2 GET /api/districts — 返回区县列表
+  2.3 GET /api/schools — 返回学校列表
+  2.4 POST /api/recommend — 接收分数+排名，返回推荐学校列表
+
+Step 3: 启动后端服务：
+  python3 backend/server.py
+  验证：curl http://localhost:8765/api/health
+
+Step 4: 实现前端页面：
+  - 一个表单：输入分数、排名
+  - 调用 POST /api/recommend 显示结果
+
+Step 5: 最终验证：
+  curl -X POST http://localhost:8765/api/recommend -H "Content-Type: application/json" -d '{{"score":520,"rank":1000,"year":2024,"district":"济南市"}}'
+  确认返回推荐结果
+
+输出目录：{base_dir}/dev/"""
+
+        # QA 任务描述
+        qa_task_body = f"""验收 {project_name}。
+
+代码位置：{base_dir}/dev/
+验收报告输出：{base_dir}/openspec/QA_REPORT.md
+
+验收内容：
+1. 后端 API：每个接口是否正常返回
+2. 前端页面：表单是否可用
+3. 核心功能：推荐算法是否返回合理结果
+
+测试命令：
+  curl http://localhost:8765/api/health
+  curl http://localhost:8765/api/districts
+  curl -X POST http://localhost:8765/api/recommend -H "Content-Type: application/json" -d '{{"score":520,"rank":1000,"year":2024,"district":"济南市"}}'
+"""
+
+        ceo_prompt = (
+            f"项目 '{project_name}' 已创建，需求文档：{idea_path}\n"
+            f"项目目录：{base_dir}\n"
+            f"请按以下步骤执行（所有命令必须在 board '{board_name}' 内执行）：\n\n"
+            f"Step 1: 创建 board：\n"
+            f"  hermes kanban boards create {board_name}\n\n"
+            f"Step 2: 切换到该 board：\n"
+            f"  hermes kanban boards switch {board_name}\n\n"
+            f"Step 3: 创建 PM 任务（保存输出的 JSON，找 id 字段即任务ID）：\n"
+            f"  hermes kanban create \"PM: 编写 {project_name} PRD\" --assignee pm --workspace dir:{base_dir}/pm --json\n"
+            f"  → 记下输出的 id（如 t_xxxxxxxx），用于后续步骤\n\n"
+            f"Step 4: PM 任务创建后，立即 promote（把 <PM任务ID> 换成上一步的实际ID）：\n"
+            f"  hermes kanban promote <PM任务ID>\n\n"
+            f"Step 5: 创建 Dev 任务（--goal 300次迭代避免中途耗尽）：\n"
+            f"  hermes kanban create \"Dev: 实现 {project_name}\" "
+            f"--assignee dev --parent <PM任务ID> --workspace dir:{base_dir}/dev --goal --goal-max-turns 300 "
+            f"--body '{dev_task_body}' --json\n"
+            f"  → 记下 Dev 任务的 id\n\n"
+            f"Step 6: Dev 任务创建后，立即 promote：\n"
+            f"  hermes kanban promote <Dev任务ID>\n\n"
+            f"Step 7: 创建 QA 任务：\n"
+            f"  hermes kanban create \"QA: 验收 {project_name}\" "
+            f"--assignee qa --workspace dir:{base_dir}/qa "
+            f"--body '{qa_task_body}'\n\n"
+            f"Step 8: 启动 dispatcher：\n"
+            f"  hermes kanban dispatch\n\n"
+            f"Step 9: 生成 proposal.md：\n"
+            f"  读取 {idea_path}，在 {base_dir}/openspec/proposal.md 写入项目提案\n\n"
+            f"完成所有步骤后报告状态。"
+        )
         cmd = [
             "hermes", "chat",
             "--profile", "platform-ceo",
             "--skills", "kanban-orchestrator",
             "-t", "hermes-cli",
             "-q",
-            f"项目 {project_name} 已创建在 {base_dir}。\n"
-            f"请执行以下步骤（注意：所有 hermes kanban 命令必须带 --board {board_name}）：\n"
-            f"1. 读取 {idea_path}\n"
-            f"2. 作为 CEO 在 Kanban Board '{board_name}' 上创建任务链（PM→Dev→QA）\n"
-            f"   PM 任务：hermes kanban create \"PM: 编写产品需求文档\" --assignee pm --board {board_name} --workspace dir:{base_dir}/pm\n"
-            f"   Dev 任务：hermes kanban create \"Dev: 实现功能\" --assignee dev --board {board_name} --workspace dir:{base_dir}/dev\n"
-            f"   QA 任务：hermes kanban create \"QA: 测试验证\" --assignee qa --board {board_name} --workspace dir:{base_dir}/qa\n"
-            f"3. 生成 openspec/proposal.md\n"
-            f"开始工作。"
+            ceo_prompt
         ]
         subprocess.Popen(cmd, cwd=str(base_dir))
+
+        # 等待 CEO 创建任务，然后手动 dispatch 一次作为兜底
+        import time
+        time.sleep(3)
+        subprocess.run(["hermes", "kanban", "dispatch"], timeout=30, capture_output=True)
 
         return jsonify({"status": "success", "task_id": project_name})
 

@@ -411,3 +411,80 @@ hermes kanban create "QA: xxx" --assignee qa --board <name> --workspace dir:<pat
 ls ~/hermes-projects/<project>/dev/                # 查看 Dev 产出
 ls ~/hermes-projects/<project>/qa/                  # 查看 QA 产出
 ```
+
+---
+
+## 附录：已知问题与修复（2026-06-06 更新）
+
+### 🔴 阻断性问题
+
+**Q1: Dev 一直停留在 `todo`，不会自动变成 `ready`**
+
+根因：`--parent` 的 children 在 parent done 后**不一定自动 promote**。
+
+解决：CEO 创建任务后**显式调用 `promote`**：
+```bash
+hermes kanban promote <pm_task_id>   # PM 完成后
+hermes kanban promote <dev_task_id>   # Dev 完成后
+```
+
+**Q2: CEO 创建任务后任务不自动执行**
+
+根因：dispatcher 不会自动感知新创建的任务。
+
+解决：app.py 在 CEO 创建任务后自动调用 `hermes kanban dispatch`。
+
+**Q3: Dev 任务运行到一半被 blocked（90/90 iterations）**
+
+根因：Dev 的 `--goal-max-turns` 默认只有 20-90 次，对于完整系统开发不够。
+
+解决：Dev 任务用 `--goal --goal-max-turns 300` 获得足够多迭代次数。
+
+### 🟠 高优先级问题
+
+**Q4: Dev 任务内容太模糊，导致迭代浪费**
+
+表现：Dev 花大量时间调试、调查、写临时脚本，而不是产出功能代码。
+
+解决：Dev prompt 改为**具体分步指令**，每步有明确的验收标准，每完成一步输出进度标记。
+
+**Q5: Dev 长时间运行无 checkpoint，无法追踪进度**
+
+表现：36 分钟运行没有任何输出。
+
+解决：Dev prompt 要求每完成一步输出：
+```
+✅ 已完成：POST /api/recommend
+📝 已写文件：backend/recommender.py
+⚠️ 卡住：<问题>
+```
+
+**Q6: Dev 任务太大，一次迭代完不成**
+
+表现：Dev 需要实现完整前后端系统，90 次迭代不够。
+
+解决：拆分 Dev 为 Dev1（后端 API）+ Dev2（前端），或用 `--goal --goal-max-turns 300`。
+
+### 🟡 中优先级问题
+
+**Q7: QA 不知道代码在哪里**
+
+表现：QA workspace 是 `dir:.../qa/`，但代码实际在 `../dev/`。
+
+解决：QA prompt 中明确告知代码位置。
+
+**Q8: 前端显示"启动成功"但任务链还没创建完**
+
+表现：`/start` 返回后 CEO 还在执行。
+
+解决：前端轮询 `/api/status/<project>` 直到看到任务 ID。
+
+**Q9: board slug 是时间戳（`project_1780702442019`），不友好**
+
+解决：用项目名 sanitized 作为 board slug。
+
+**Q10: PM 完成后 Dev 没有自动升级为 ready**
+
+根因：Kanban parent gating 的 auto-promotion 在实践中不生效。
+
+解决：依赖显式 `promote` 调用（见 Q1）。
